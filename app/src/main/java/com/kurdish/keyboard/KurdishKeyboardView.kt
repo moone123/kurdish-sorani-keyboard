@@ -503,7 +503,7 @@ class KurdishKeyboardView(
                         val dx = event.rawX - lastCursorX
                         if (abs(event.rawX - downX) > cursorStepPx) {
                             movedCursor = true
-                            cancelLongPress()
+                            cancelScheduledLongPress()
                         }
                         if (movedCursor && abs(dx) >= cursorStepPx) {
                             val steps = (dx / cursorStepPx).toInt()
@@ -639,20 +639,20 @@ class KurdishKeyboardView(
     }
 
     private fun scheduleLongPress(delayMs: Long, action: () -> Unit) {
-        cancelLongPress()
+        cancelScheduledLongPress()
         val runnable = Runnable { action() }
         longPressRunnable = runnable
         handler.postDelayed(runnable, delayMs)
     }
 
-    private fun cancelLongPress() {
+    private fun cancelScheduledLongPress() {
         longPressRunnable?.let { handler.removeCallbacks(it) }
         longPressRunnable = null
     }
 
     private fun cancelRepeatAndLongPress() {
         cancelBackspaceRepeat()
-        cancelLongPress()
+        cancelScheduledLongPress()
     }
 
     private fun showPreview(anchor: View, text: String) {
