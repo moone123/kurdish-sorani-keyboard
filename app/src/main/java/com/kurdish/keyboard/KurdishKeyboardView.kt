@@ -11,6 +11,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -32,6 +33,7 @@ import kotlin.math.roundToInt
 class KurdishKeyboardView(
     context: Context,
     private val prefs: Prefs,
+    private val clipboardStore: ClipboardStore,
     private val listener: KeyboardListener
 ) : LinearLayout(context) {
 
@@ -43,16 +45,14 @@ class KurdishKeyboardView(
         fun onOpenSettings()
         fun onShowImePicker()
         fun onVoiceInput()
+        fun onRefreshClipboard()
         fun onHaptic()
         fun onSound()
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var mode: KeyboardMode =
-        if (prefs.lastLanguage == Prefs.LANG_ENGLISH && prefs.enableEnglish) KeyboardMode.ENGLISH
-        else KeyboardMode.KURDISH
-    private var baseLanguageMode: KeyboardMode =
-        if (mode == KeyboardMode.ENGLISH) KeyboardMode.ENGLISH else KeyboardMode.KURDISH
+    private var mode: KeyboardMode = resolveInitialMode()
+    private var baseLanguageMode: KeyboardMode = mode
     private var shiftState: Int = 0 // 0=off, 1=single, 2=caps lock
     private var lastShiftTapTime: Long = 0L
     private var imeAction: Int = EditorInfo.IME_ACTION_NONE
@@ -64,7 +64,6 @@ class KurdishKeyboardView(
     private var altOptionViews: List<TextView> = emptyList()
     private var altOptionValues: List<String> = emptyList()
     private var selectedAltIndex: Int = -1
-    private var altPopupAnchorX: Float = 0f
 
     private var backspaceRunnable: Runnable? = null
     private var longPressRunnable: Runnable? = null
@@ -79,6 +78,14 @@ class KurdishKeyboardView(
         rebuild()
     }
 
+    private fun resolveInitialMode(): KeyboardMode {
+        return when (prefs.lastLanguage) {
+            Prefs.LANG_ARABIC -> if (prefs.enableArabic) KeyboardMode.ARABIC else KeyboardMode.KURDISH
+            Prefs.LANG_ENGLISH -> if (prefs.enableEnglish) KeyboardMode.ENGLISH else KeyboardMode.KURDISH
+            else -> KeyboardMode.KURDISH
+        }
+    }
+
     fun setBottomInset(insetPx: Int) {
         if (bottomInsetPx != insetPx) {
             bottomInsetPx = insetPx
@@ -88,12 +95,16 @@ class KurdishKeyboardView(
 
     fun setImeAction(action: Int) {
         imeAction = action
-        if (mode != KeyboardMode.EMOJI) {
+        if (mode != KeyboardMode.EMOJI && mode != KeyboardMode.CLIPBOARD) {
             rebuild()
         }
     }
 
     fun refreshFromPrefs() {
+        if (!prefs.enableArabic && baseLanguageMode == KeyboardMode.ARABIC) {
+            baseLanguageMode = KeyboardMode.KURDISH
+            if (mode == KeyboardMode.ARABIC) mode = KeyboardMode.KURDISH
+        }
         if (!prefs.enableEnglish && baseLanguageMode == KeyboardMode.ENGLISH) {
             baseLanguageMode = KeyboardMode.KURDISH
             if (mode == KeyboardMode.ENGLISH) mode = KeyboardMode.KURDISH
@@ -101,21 +112,36 @@ class KurdishKeyboardView(
         rebuild()
     }
 
+    fun notifyClipboardUpdated() {
+        if (mode == KeyboardMode.CLIPBOARD || prefs.showToolbar) {
+            rebuild()
+        }
+    }
+
     fun syncLanguageFromSubtype(locale: String?) {
-        if (locale != null && locale.startsWith("en") && prefs.enableEnglish) {
-            baseLanguageMode = KeyboardMode.ENGLISH
-            mode = KeyboardMode.ENGLISH
-            prefs.lastLanguage = Prefs.LANG_ENGLISH
-        } else if (locale != null && (locale.startsWith("ckb") || locale.startsWith("ku"))) {
-            baseLanguageMode = KeyboardMode.KURDISH
-            mode = KeyboardMode.KURDISH
-            prefs.lastLanguage = Prefs.LANG_KURDISH
+        if (locale == null) return
+        when {
+            locale.startsWith("ar") && prefs.enableArabic -> {
+                baseLanguageMode = KeyboardMode.ARABIC
+                mode = KeyboardMode.ARABIC
+                prefs.lastLanguage = Prefs.LANG_ARABIC
+            }
+            locale.startsWith("en") && prefs.enableEnglish -> {
+                baseLanguageMode = KeyboardMode.ENGLISH
+                mode = KeyboardMode.ENGLISH
+                prefs.lastLanguage = Prefs.LANG_ENGLISH
+            }
+            locale.startsWith("ckb") || locale.startsWith("ku") -> {
+                baseLanguageMode = KeyboardMode.KURDISH
+                mode = KeyboardMode.KURDISH
+                prefs.lastLanguage = Prefs.LANG_KURDISH
+            }
         }
         rebuild()
     }
 
     fun resetToAlphaIfNeeded() {
-        if (mode == KeyboardMode.EMOJI) {
+        if (mode == KeyboardMode.EMOJI || mode == KeyboardMode.CLIPBOARD) {
             mode = baseLanguageMode
             rebuild()
         }
@@ -165,13 +191,20 @@ class KurdishKeyboardView(
         if (isDark()) R.color.kb_dark_shadow else R.color.kb_light_shadow
     )
 
+    private fun primaryAccent() = ContextCompat.getColor(context, R.color.brand_primary)
+
     private fun hintColor(): Int {
         val base = actionTextColor()
         return Color.argb(195, Color.red(base), Color.green(base), Color.blue(base))
     }
 
+    private fun mutedTextColor(): Int {
+        val base = textColor()
+        return Color.argb(150, Color.red(base), Color.green(base), Color.blue(base))
+    }
+
     private fun applyContainerPadding() {
-        setPadding(dp(4f), dp(7f), dp(4f), dp(6f) + bottomInsetPx)
+        setPadding(dp(4f), dp(4f), dp(4f), dp(6f) + bottomInsetPx)
     }
 
     private fun createKeyBackground(style: KeyStyle): Drawable? {
@@ -215,6 +248,27 @@ class KurdishKeyboardView(
         }
     }
 
+    private fun createToolbarItemBg(active: Boolean): Drawable {
+        val normal = if (active) {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10f).toFloat()
+                setColor(actionColor())
+            }
+        } else {
+            ColorDrawable(Color.TRANSPARENT)
+        }
+        val pressed = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(10f).toFloat()
+            setColor(keyPressedColor())
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressed)
+            addState(intArrayOf(), normal)
+        }
+    }
+
     private fun tintedIcon(resId: Int, color: Int): Drawable? {
         val raw = ContextCompat.getDrawable(context, resId) ?: return null
         val wrapped = DrawableCompat.wrap(raw.mutate())
@@ -247,43 +301,227 @@ class KurdishKeyboardView(
         setBackgroundColor(bgColor())
         applyContainerPadding()
 
-        if (mode == KeyboardMode.EMOJI) {
-            buildEmojiPanel()
-            return
+        if (prefs.showToolbar) {
+            addView(buildToolbar())
+        }
+
+        when (mode) {
+            KeyboardMode.EMOJI -> {
+                buildEmojiPanel()
+                return
+            }
+            KeyboardMode.CLIPBOARD -> {
+                buildClipboardPanel()
+                return
+            }
+            else -> Unit
         }
 
         val rows = when (mode) {
             KeyboardMode.KURDISH -> KeyboardLayouts.kurdishRows(prefs.showNumberRow)
+            KeyboardMode.ARABIC -> KeyboardLayouts.arabicRows(prefs.showNumberRow)
             KeyboardMode.ENGLISH -> KeyboardLayouts.englishRows(prefs.showNumberRow, shiftState)
-            KeyboardMode.SYMBOLS_1 -> KeyboardLayouts.symbols1Rows(baseLanguageMode == KeyboardMode.KURDISH)
-            KeyboardMode.SYMBOLS_2 -> KeyboardLayouts.symbols2Rows(baseLanguageMode == KeyboardMode.KURDISH)
-            KeyboardMode.EMOJI -> emptyList()
+            KeyboardMode.SYMBOLS_1 -> KeyboardLayouts.symbols1Rows(baseLanguageMode)
+            KeyboardMode.SYMBOLS_2 -> KeyboardLayouts.symbols2Rows(baseLanguageMode)
+            KeyboardMode.EMOJI, KeyboardMode.CLIPBOARD -> emptyList()
         }
 
         rows.forEachIndexed { rowIndex, row ->
+            val isWideRow = row.size >= 11
             val rowLayout = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 layoutDirection = LAYOUT_DIRECTION_LTR
                 val rowHeight = keyHeightPx(row.firstOrNull()?.isNumberRow == true)
                 layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, rowHeight).apply {
-                    topMargin = if (rowIndex == 0) 0 else dp(5.5f)
+                    topMargin = if (rowIndex == 0 && !prefs.showToolbar) 0 else dp(5f)
                 }
                 weightSum = row.sumOf { it.weight.toDouble() }.toFloat()
             }
 
             row.forEach { spec ->
-                val keyView = buildKeyView(spec)
+                val keyView = buildKeyView(spec, isWideRow)
                 rowLayout.addView(keyView)
             }
             addView(rowLayout)
         }
     }
 
-    private fun buildKeyView(spec: KeySpec): View {
+    // Sleek toolbar matching the marked screenshot position:
+    // [Settings]  [Cursor <->]  [Theme]  [Clipboard (marked spot)]  [Emoji]   [Language Pill]
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildToolbar(): View {
+        val bar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            layoutDirection = LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(38f)).apply {
+                bottomMargin = dp(2f)
+            }
+            setPadding(dp(2f), 0, dp(2f), 0)
+        }
+
+        fun iconBtn(iconRes: Int, active: Boolean = false, badgeCount: Int = 0, onClick: () -> Unit): View {
+            val frame = FrameLayout(context).apply {
+                layoutParams = LayoutParams(0, dp(34f), 1f).apply {
+                    marginStart = dp(2f)
+                    marginEnd = dp(2f)
+                }
+                background = createToolbarItemBg(active)
+                isClickable = true
+                setOnClickListener {
+                    listener.onHaptic()
+                    onClick()
+                }
+            }
+            val iv = ImageView(context).apply {
+                val color = if (active) primaryAccent() else actionTextColor()
+                setImageDrawable(tintedIcon(iconRes, color))
+                layoutParams = FrameLayout.LayoutParams(dp(21f), dp(21f), Gravity.CENTER)
+            }
+            frame.addView(iv)
+
+            if (badgeCount > 0) {
+                val badgeText = if (badgeCount > 9) "9+" else badgeCount.toString()
+                val badge = TextView(context).apply {
+                    text = badgeText
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    minWidth = dp(15f)
+                    setPadding(dp(3f), 0, dp(3f), 0)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(8f).toFloat()
+                        setColor(primaryAccent())
+                    }
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        dp(15f),
+                        Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    ).apply {
+                        topMargin = dp(2f)
+                        marginStart = dp(10f)
+                    }
+                }
+                frame.addView(badge)
+            }
+            return frame
+        }
+
+        // 1. Settings
+        bar.addView(iconBtn(R.drawable.ic_settings) { listener.onOpenSettings() })
+
+        // 2. Cursor drag handle
+        val cursorBtn = FrameLayout(context).apply {
+            layoutParams = LayoutParams(0, dp(34f), 1f).apply {
+                marginStart = dp(2f)
+                marginEnd = dp(2f)
+            }
+            background = createToolbarItemBg(false)
+            isClickable = true
+            addView(
+                ImageView(context).apply {
+                    setImageDrawable(tintedIcon(R.drawable.ic_cursor_arrows, actionTextColor()))
+                    layoutParams = FrameLayout.LayoutParams(dp(21f), dp(21f), Gravity.CENTER)
+                }
+            )
+            var lastX = 0f
+            val stepPx = dp(14f).toFloat()
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        lastX = event.rawX
+                        listener.onHaptic()
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - lastX
+                        if (abs(dx) >= stepPx) {
+                            val steps = (dx / stepPx).toInt()
+                            if (steps != 0) {
+                                listener.onMoveCursor(steps)
+                                lastX += steps * stepPx
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        bar.addView(cursorBtn)
+
+        // 3. Theme toggle (palette)
+        bar.addView(iconBtn(R.drawable.ic_palette) {
+            prefs.darkTheme = !prefs.darkTheme
+            rebuild()
+        })
+
+        // 4. Clipboard history (marked spot in the user's screenshot!)
+        val clipCount = if (prefs.clipboardHistoryEnabled) clipboardStore.getItems().size else 0
+        bar.addView(
+            iconBtn(
+                iconRes = R.drawable.ic_clipboard,
+                active = mode == KeyboardMode.CLIPBOARD,
+                badgeCount = clipCount
+            ) {
+                listener.onRefreshClipboard()
+                mode = if (mode == KeyboardMode.CLIPBOARD) baseLanguageMode else KeyboardMode.CLIPBOARD
+                rebuild()
+            }
+        )
+
+        // 5. Emoji panel
+        bar.addView(
+            iconBtn(
+                iconRes = R.drawable.ic_emoji,
+                active = mode == KeyboardMode.EMOJI
+            ) {
+                mode = if (mode == KeyboardMode.EMOJI) baseLanguageMode else KeyboardMode.EMOJI
+                rebuild()
+            }
+        )
+
+        // 6. Quick Language pill
+        val langPill = TextView(context).apply {
+            text = when (baseLanguageMode) {
+                KeyboardMode.ARABIC -> "عربي"
+                KeyboardMode.ENGLISH -> "EN"
+                else -> "کوردی"
+            }
+            setTextColor(actionTextColor())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = createToolbarItemBg(false)
+            layoutParams = LayoutParams(0, dp(32f), 1.35f).apply {
+                marginStart = dp(2f)
+                marginEnd = dp(2f)
+            }
+            setOnClickListener {
+                listener.onHaptic()
+                toggleLanguage()
+            }
+        }
+        bar.addView(langPill)
+
+        return bar
+    }
+
+    private fun buildKeyView(spec: KeySpec, isWideRow: Boolean): View {
+        val horizontalMargin = if (isWideRow) dp(1.5f) else dp(2.2f)
         val container = FrameLayout(context).apply {
             layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, spec.weight).apply {
-                marginStart = dp(2.2f)
-                marginEnd = dp(2.2f)
+                marginStart = horizontalMargin
+                marginEnd = horizontalMargin
             }
             if (spec.action != KeyAction.NOOP) {
                 background = createKeyBackground(spec.style)
@@ -302,7 +540,6 @@ class KurdishKeyboardView(
             textColor()
         }
 
-        // Top-left globe hint on spacebar
         if (spec.topLeftIconRes != 0) {
             val tinyGlobe = ImageView(context).apply {
                 setImageDrawable(tintedIcon(spec.topLeftIconRes, hintColor()))
@@ -315,7 +552,6 @@ class KurdishKeyboardView(
             container.addView(tinyGlobe)
         }
 
-        // Small top hint icon (settings gear, mic, emoji smiley)
         val hasTopHint = spec.topHintIconRes != 0 || spec.topHintText.isNotEmpty()
         if (spec.topHintIconRes != 0) {
             val hintIcon = ImageView(context).apply {
@@ -344,7 +580,6 @@ class KurdishKeyboardView(
             container.addView(hintTv)
         }
 
-        // Main icon or text label
         val resolvedIcon = if (spec.action == KeyAction.ENTER) enterIconRes() else spec.iconRes
         if (resolvedIcon != 0) {
             val iconSize = when (spec.action) {
@@ -366,6 +601,8 @@ class KurdishKeyboardView(
             }
             container.addView(iconView)
         } else if (spec.label.isNotEmpty()) {
+            val isScriptLetter = (mode == KeyboardMode.KURDISH || mode == KeyboardMode.ARABIC) &&
+                !spec.isNumberRow && spec.action == KeyAction.CHAR
             val textView = TextView(context).apply {
                 text = spec.label
                 setTextColor(contentColor)
@@ -378,15 +615,17 @@ class KurdishKeyboardView(
                         spec.action == KeyAction.SWITCH_SYMBOLS_2 ||
                         spec.action == KeyAction.SWITCH_ALPHA -> 15.5f
                     spec.label == "." || spec.label == "," -> 22f
-                    spec.label.length == 1 && mode == KeyboardMode.KURDISH -> 24f
+                    spec.label == "لا" -> 20f
+                    spec.label.length == 1 && isScriptLetter && isWideRow -> 21.5f
+                    spec.label.length == 1 && isScriptLetter -> 24f
                     spec.label.length == 1 -> 21f
                     else -> 16f
                 }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-                typeface = when {
-                    spec.isNumberRow -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    spec.action == KeyAction.SPACE -> Typeface.create("sans-serif", Typeface.NORMAL)
-                    else -> Typeface.create("sans-serif", Typeface.NORMAL)
+                typeface = if (spec.isNumberRow) {
+                    Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                } else {
+                    Typeface.create("sans-serif", Typeface.NORMAL)
                 }
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -399,8 +638,7 @@ class KurdishKeyboardView(
                     }
                     if (hasTopHint) {
                         bottomMargin = if (spec.label == "." || spec.label == ",") dp(7f) else dp(6f)
-                    } else if (mode == KeyboardMode.KURDISH && spec.label.length == 1 && !spec.isNumberRow) {
-                        // Optical vertical centering for Arabic/Kurdish ascenders/descenders
+                    } else if (isScriptLetter && spec.label.length == 1) {
                         bottomMargin = dp(1f)
                     }
                 }
@@ -477,7 +715,7 @@ class KurdishKeyboardView(
                                 longPressTriggered = true
                                 dismissPreview()
                                 if (spec.alternates.isNotEmpty()) {
-                                    showAlternatesPopup(v, spec.alternates, event.rawX)
+                                    showAlternatesPopup(v, spec.alternates)
                                 }
                             }
                         }
@@ -489,7 +727,7 @@ class KurdishKeyboardView(
                                 scheduleLongPress(360L) {
                                     longPressTriggered = true
                                     dismissPreview()
-                                    showAlternatesPopup(v, spec.alternates, event.rawX)
+                                    showAlternatesPopup(v, spec.alternates)
                                 }
                             }
                         }
@@ -562,6 +800,11 @@ class KurdishKeyboardView(
                                 mode = KeyboardMode.EMOJI
                                 rebuild()
                             }
+                            KeyAction.CLIPBOARD_PANEL -> {
+                                listener.onRefreshClipboard()
+                                mode = KeyboardMode.CLIPBOARD
+                                rebuild()
+                            }
                             KeyAction.VOICE -> listener.onVoiceInput()
                             KeyAction.BACKSPACE, KeyAction.NOOP -> Unit
                         }
@@ -589,19 +832,28 @@ class KurdishKeyboardView(
         }
     }
 
+    private fun enabledLanguages(): List<KeyboardMode> {
+        val list = mutableListOf(KeyboardMode.KURDISH)
+        if (prefs.enableArabic) list.add(KeyboardMode.ARABIC)
+        if (prefs.enableEnglish) list.add(KeyboardMode.ENGLISH)
+        return list
+    }
+
     private fun toggleLanguage() {
-        if (!prefs.enableEnglish) {
+        val langs = enabledLanguages()
+        if (langs.size <= 1) {
             listener.onShowImePicker()
             return
         }
-        baseLanguageMode = if (baseLanguageMode == KeyboardMode.KURDISH) {
-            prefs.lastLanguage = Prefs.LANG_ENGLISH
-            KeyboardMode.ENGLISH
-        } else {
-            prefs.lastLanguage = Prefs.LANG_KURDISH
-            KeyboardMode.KURDISH
+        val currentIdx = langs.indexOf(baseLanguageMode).let { if (it < 0) 0 else it }
+        val next = langs[(currentIdx + 1) % langs.size]
+        baseLanguageMode = next
+        prefs.lastLanguage = when (next) {
+            KeyboardMode.ARABIC -> Prefs.LANG_ARABIC
+            KeyboardMode.ENGLISH -> Prefs.LANG_ENGLISH
+            else -> Prefs.LANG_KURDISH
         }
-        mode = baseLanguageMode
+        mode = next
         shiftState = 0
         rebuild()
     }
@@ -702,10 +954,9 @@ class KurdishKeyboardView(
         }
     }
 
-    private fun showAlternatesPopup(anchor: View, options: List<String>, touchRawX: Float) {
+    private fun showAlternatesPopup(anchor: View, options: List<String>) {
         dismissAlternates()
         altOptionValues = options
-        altPopupAnchorX = touchRawX
 
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -720,14 +971,14 @@ class KurdishKeyboardView(
             }
         }
 
-        val itemWidth = dp(44f)
+        val itemWidth = dp(42f)
         val itemHeight = dp(46f)
         val views = options.mapIndexed { idx, value ->
             TextView(context).apply {
                 text = value
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
                 setTextColor(textColor())
                 layoutParams = LayoutParams(itemWidth, itemHeight).apply {
                     marginStart = dp(1f)
@@ -798,14 +1049,231 @@ class KurdishKeyboardView(
         dismissAlternates()
     }
 
-    private fun buildEmojiPanel() {
-        val totalHeight = keyHeightPx(false) * 4 + keyHeightPx(true) + dp(22f)
+    private fun panelHeightPx(): Int {
+        return keyHeightPx(false) * 4 + keyHeightPx(true) + dp(20f)
+    }
+
+    private fun buildClipboardPanel() {
+        val items = if (prefs.clipboardHistoryEnabled) clipboardStore.getItems() else emptyList()
         val panel = LinearLayout(context).apply {
             orientation = VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, totalHeight)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, panelHeightPx()).apply {
+                topMargin = dp(4f)
+            }
         }
 
-        // Category tabs bar
+        // Header bar
+        val header = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            layoutDirection = LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(40f))
+        }
+
+        val backBtn = TextView(context).apply {
+            text = KeyboardLayouts.alphaLabelFor(baseLanguageMode)
+            setTextColor(actionTextColor())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            background = createKeyBackground(KeyStyle.ACTION)
+            layoutParams = LayoutParams(dp(64f), dp(34f)).apply {
+                marginStart = dp(2f)
+                marginEnd = dp(6f)
+            }
+            setOnClickListener {
+                listener.onHaptic()
+                mode = baseLanguageMode
+                rebuild()
+            }
+        }
+        header.addView(backBtn)
+
+        val title = TextView(context).apply {
+            text = if (items.isEmpty()) "کلیپبۆرد" else "کلیپبۆرد (${items.size})"
+            setTextColor(textColor())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }
+        header.addView(title)
+
+        val clearBtn = FrameLayout(context).apply {
+            background = createKeyBackground(KeyStyle.ACTION)
+            layoutParams = LayoutParams(dp(44f), dp(34f)).apply {
+                marginStart = dp(6f)
+                marginEnd = dp(2f)
+            }
+            addView(
+                ImageView(context).apply {
+                    setImageDrawable(tintedIcon(R.drawable.ic_delete, actionTextColor()))
+                    layoutParams = FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER)
+                }
+            )
+            alpha = if (items.any { !it.pinned }) 1f else 0.45f
+            setOnClickListener {
+                if (items.any { !it.pinned }) {
+                    listener.onHaptic()
+                    clipboardStore.clearUnpinned()
+                    rebuild()
+                }
+            }
+        }
+        header.addView(clearBtn)
+        panel.addView(header)
+
+        if (!prefs.clipboardHistoryEnabled) {
+            val disabledTv = TextView(context).apply {
+                text = "پاشەکەوتکردنی کۆپی لە ڕێکخستنەکاندا ناچالاک کراوە."
+                setTextColor(mutedTextColor())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                gravity = Gravity.CENTER
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            panel.addView(disabledTv)
+            addView(panel)
+            return
+        }
+
+        if (items.isEmpty()) {
+            val emptyTv = TextView(context).apply {
+                text = "هیچ دەقێک پاشەکەوت نەکراوە.\nهەر شتێک کۆپی بکەیت بە خۆکاری لێرە پاشەکەوت دەبێت."
+                setTextColor(mutedTextColor())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setLineSpacing(0f, 1.25f)
+                gravity = Gravity.CENTER
+                setPadding(dp(20f), dp(16f), dp(20f), dp(16f))
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            panel.addView(emptyTv)
+            addView(panel)
+            return
+        }
+
+        val scroll = ScrollView(context).apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(6f)
+            }
+            isVerticalScrollBarEnabled = true
+        }
+
+        val listLayout = LinearLayout(context).apply {
+            orientation = VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(2f), 0, dp(2f), dp(4f))
+        }
+
+        items.forEach { item ->
+            val card = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                layoutDirection = LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10f), dp(8f), dp(6f), dp(8f))
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5f)
+                }
+                background = StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_pressed),
+                        GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(10f).toFloat()
+                            setColor(keyPressedColor())
+                        }
+                    )
+                    addState(
+                        intArrayOf(),
+                        GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(10f).toFloat()
+                            setColor(keyColor())
+                            if (item.pinned) {
+                                setStroke(dp(1.2f), primaryAccent())
+                            } else {
+                                setStroke(dp(0.8f), shadowColor())
+                            }
+                        }
+                    )
+                }
+                isClickable = true
+                setOnClickListener {
+                    listener.onHaptic()
+                    listener.onCommitText(item.text)
+                    mode = baseLanguageMode
+                    rebuild()
+                }
+            }
+
+            // Delete single button (left)
+            val deleteBtn = FrameLayout(context).apply {
+                layoutParams = LayoutParams(dp(34f), dp(34f))
+                addView(
+                    ImageView(context).apply {
+                        setImageDrawable(tintedIcon(R.drawable.ic_delete, mutedTextColor()))
+                        layoutParams = FrameLayout.LayoutParams(dp(17f), dp(17f), Gravity.CENTER)
+                    }
+                )
+                setOnClickListener {
+                    listener.onHaptic()
+                    clipboardStore.remove(item.text)
+                    rebuild()
+                }
+            }
+            card.addView(deleteBtn)
+
+            // Pin button
+            val pinBtn = FrameLayout(context).apply {
+                layoutParams = LayoutParams(dp(34f), dp(34f))
+                addView(
+                    ImageView(context).apply {
+                        val pinColor = if (item.pinned) primaryAccent() else mutedTextColor()
+                        setImageDrawable(tintedIcon(R.drawable.ic_pin, pinColor))
+                        layoutParams = FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER)
+                    }
+                )
+                setOnClickListener {
+                    listener.onHaptic()
+                    clipboardStore.togglePin(item.text)
+                    rebuild()
+                }
+            }
+            card.addView(pinBtn)
+
+            // Clip text
+            val tv = TextView(context).apply {
+                text = item.text
+                setTextColor(textColor())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(6f)
+                    marginEnd = dp(4f)
+                }
+            }
+            card.addView(tv)
+
+            listLayout.addView(card)
+        }
+
+        scroll.addView(listLayout)
+        panel.addView(scroll)
+        addView(panel)
+    }
+
+    private fun buildEmojiPanel() {
+        val panel = LinearLayout(context).apply {
+            orientation = VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, panelHeightPx()).apply {
+                topMargin = dp(4f)
+            }
+        }
+
         val tabBar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             layoutDirection = LAYOUT_DIRECTION_LTR
@@ -814,7 +1282,7 @@ class KurdishKeyboardView(
         }
 
         val backBtn = TextView(context).apply {
-            text = if (baseLanguageMode == KeyboardMode.KURDISH) "کوردی" else "ABC"
+            text = KeyboardLayouts.alphaLabelFor(baseLanguageMode)
             setTextColor(actionTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
@@ -878,7 +1346,6 @@ class KurdishKeyboardView(
         tabBar.addView(delBtn)
         panel.addView(tabBar)
 
-        // Scrollable emoji grid
         val scroll = ScrollView(context).apply {
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 topMargin = dp(4f)

@@ -55,10 +55,26 @@
                 android:padding="16dp">
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/swNumberRow"
+                    android:id="@+id/swToolbar"
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
-                    android:text="پیشاندانی ڕیزی ژمارەکان (1-0)"
+                    android:text="پیشاندانی شریتی سەرەوە (کلیپبۆرد و ئیمۆجی)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swClipboard"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="پاشەکەوتکردنی کۆپی (Clipboard History)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swArabic"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="چالاککردنی زمانی عەرەبی (العربية)"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp" />
 
@@ -67,6 +83,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
                     android:text="چالاککردنی زمانی ئینگلیزی"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/swNumberRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:text="پیشاندانی ڕیزی ژمارەکان (1-0)"
                     android:textColor="@color/text_primary"
                     android:textSize="15sp" />
 

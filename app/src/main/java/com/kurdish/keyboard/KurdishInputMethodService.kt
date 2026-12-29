@@ -1,5 +1,7 @@
 package com.kurdish.keyboard
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
@@ -22,16 +24,39 @@ import androidx.core.view.WindowInsetsCompat
 class KurdishInputMethodService : InputMethodService(), KurdishKeyboardView.KeyboardListener {
 
     private lateinit var prefs: Prefs
+    private lateinit var clipboardStore: ClipboardStore
+    private var clipboardManager: ClipboardManager? = null
     private var keyboardView: KurdishKeyboardView? = null
     private var currentImeAction: Int = EditorInfo.IME_ACTION_NONE
+
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (captureCurrentClip()) {
+            keyboardView?.notifyClipboardUpdated()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        clipboardStore = ClipboardStore(this)
+        clipboardManager = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+        try {
+            clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Exception) {
+        }
+        captureCurrentClip()
+    }
+
+    override fun onDestroy() {
+        try {
+            clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 
     override fun onCreateInputView(): View {
-        val view = KurdishKeyboardView(this, prefs, this)
+        val view = KurdishKeyboardView(this, prefs, clipboardStore, this)
         ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
             val navInset = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             (v as? KurdishKeyboardView)?.setBottomInset(navInset)
@@ -44,6 +69,7 @@ class KurdishInputMethodService : InputMethodService(), KurdishKeyboardView.Keyb
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentImeAction = resolveImeAction(info)
+        captureCurrentClip()
         keyboardView?.let { kv ->
             kv.setImeAction(currentImeAction)
             kv.refreshFromPrefs()
@@ -60,6 +86,30 @@ class KurdishInputMethodService : InputMethodService(), KurdishKeyboardView.Keyb
             newSubtype?.locale
         }
         keyboardView?.syncLanguageFromSubtype(locale)
+    }
+
+    override fun onRefreshClipboard() {
+        captureCurrentClip()
+    }
+
+    private fun captureCurrentClip(): Boolean {
+        if (!prefs.clipboardHistoryEnabled) return false
+        val cm = clipboardManager ?: return false
+        return try {
+            val clip = cm.primaryClip ?: return false
+            if (clip.itemCount <= 0) return false
+
+            val desc = clip.description
+            if (desc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val isSensitive = desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+                if (isSensitive) return false
+            }
+
+            val text = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return false
+            clipboardStore.addClip(text)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun resolveImeAction(info: EditorInfo?): Int {
@@ -190,9 +240,5 @@ class KurdishInputMethodService : InputMethodService(), KurdishKeyboardView.Keyb
         if (!prefs.soundEnabled) return
         val am = getSystemService(AUDIO_SERVICE) as? AudioManager
         am?.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.5f)
-    }
-
-    override fun onFinishInputView(finishingInput: Boolean) {
-        super.onFinishInputView(finishingInput)
     }
 }

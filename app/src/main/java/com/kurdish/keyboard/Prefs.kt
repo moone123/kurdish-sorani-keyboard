@@ -27,9 +27,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_NUMBER_ROW, true)
         set(value) = sp.edit().putBoolean(KEY_NUMBER_ROW, value).apply()
 
+    var showToolbar: Boolean
+        get() = sp.getBoolean(KEY_SHOW_TOOLBAR, true)
+        set(value) = sp.edit().putBoolean(KEY_SHOW_TOOLBAR, value).apply()
+
+    var enableArabic: Boolean
+        get() = sp.getBoolean(KEY_ENABLE_ARABIC, true)
+        set(value) = sp.edit().putBoolean(KEY_ENABLE_ARABIC, value).apply()
+
     var enableEnglish: Boolean
         get() = sp.getBoolean(KEY_ENABLE_ENGLISH, true)
         set(value) = sp.edit().putBoolean(KEY_ENABLE_ENGLISH, value).apply()
+
+    var clipboardHistoryEnabled: Boolean
+        get() = sp.getBoolean(KEY_CLIPBOARD_HISTORY, true)
+        set(value) = sp.edit().putBoolean(KEY_CLIPBOARD_HISTORY, value).apply()
 
     /** 0 = compact, 1 = normal (default), 2 = tall */
     var keyboardSize: Int
@@ -42,6 +54,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val LANG_KURDISH = "ckb"
+        const val LANG_ARABIC = "ar"
         const val LANG_ENGLISH = "en"
 
         private const val KEY_HAPTIC = "haptic_enabled"
@@ -49,7 +62,10 @@ class Prefs(context: Context) {
         private const val KEY_POPUP = "popup_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_NUMBER_ROW = "show_number_row"
+        private const val KEY_SHOW_TOOLBAR = "show_toolbar"
+        private const val KEY_ENABLE_ARABIC = "enable_arabic"
         private const val KEY_ENABLE_ENGLISH = "enable_english"
+        private const val KEY_CLIPBOARD_HISTORY = "clipboard_history_enabled"
         private const val KEY_SIZE = "keyboard_size"
         private const val KEY_LAST_LANG = "last_language"
     }

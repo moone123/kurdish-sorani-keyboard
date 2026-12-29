@@ -16,14 +16,29 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<MaterialButton>(R.id.btnBack).setOnClickListener { finish() }
 
-        findViewById<SwitchMaterial>(R.id.swNumberRow).apply {
-            isChecked = prefs.showNumberRow
-            setOnCheckedChangeListener { _, checked -> prefs.showNumberRow = checked }
+        findViewById<SwitchMaterial>(R.id.swToolbar).apply {
+            isChecked = prefs.showToolbar
+            setOnCheckedChangeListener { _, checked -> prefs.showToolbar = checked }
+        }
+
+        findViewById<SwitchMaterial>(R.id.swClipboard).apply {
+            isChecked = prefs.clipboardHistoryEnabled
+            setOnCheckedChangeListener { _, checked -> prefs.clipboardHistoryEnabled = checked }
+        }
+
+        findViewById<SwitchMaterial>(R.id.swArabic).apply {
+            isChecked = prefs.enableArabic
+            setOnCheckedChangeListener { _, checked -> prefs.enableArabic = checked }
         }
 
         findViewById<SwitchMaterial>(R.id.swEnglish).apply {
             isChecked = prefs.enableEnglish
             setOnCheckedChangeListener { _, checked -> prefs.enableEnglish = checked }
+        }
+
+        findViewById<SwitchMaterial>(R.id.swNumberRow).apply {
+            isChecked = prefs.showNumberRow
+            setOnCheckedChangeListener { _, checked -> prefs.showNumberRow = checked }
         }
 
         findViewById<SwitchMaterial>(R.id.swDarkTheme).apply {
